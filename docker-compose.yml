@@ -1,0 +1,157 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.12.0
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    # Official Qdrant image has no curl/wget; retrieval starts when this container is up.
+
+  embedding:
+    build:
+      context: .
+      dockerfile: services/embedding/Dockerfile
+    ports:
+      - "8001:8001"
+    environment:
+      - EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+  retrieval:
+    build:
+      context: .
+      dockerfile: services/retrieval/Dockerfile
+    ports:
+      - "8002:8002"
+    environment:
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6333
+      - VECTOR_SIZE=384
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      - qdrant
+
+  generation:
+    build:
+      context: .
+      dockerfile: services/generation/Dockerfile
+    ports:
+      - "8003:8003"
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-sk-placeholder}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  rerank:
+    build:
+      context: .
+      dockerfile: services/rerank/Dockerfile
+    ports:
+      - "8004:8004"
+    environment:
+      - RERANK_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health')"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+  ingestion:
+    build:
+      context: .
+      dockerfile: services/ingestion/Dockerfile
+    ports:
+      - "8005:8005"
+    environment:
+      - EMBEDDING_URL=http://embedding:8001
+      - RETRIEVAL_URL=http://retrieval:8002
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      embedding:
+        condition: service_healthy
+      retrieval:
+        condition: service_healthy
+
+  rag_orchestration:
+    build:
+      context: .
+      dockerfile: services/rag_orchestration/Dockerfile
+    ports:
+      - "8006:8006"
+    environment:
+      - EMBEDDING_URL=http://embedding:8001
+      - RETRIEVAL_URL=http://retrieval:8002
+      - RERANK_URL=http://rerank:8004
+      - GENERATION_URL=http://generation:8003
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8006/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      embedding:
+        condition: service_healthy
+      retrieval:
+        condition: service_healthy
+      rerank:
+        condition: service_healthy
+      generation:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - RAG_URL=http://rag_orchestration:8006
+      - INGESTION_URL=http://ingestion:8005
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      rag_orchestration:
+        condition: service_healthy
+      ingestion:
+        condition: service_healthy
+
+  mcp_server:
+    build:
+      context: .
+      dockerfile: services/mcp_server/Dockerfile
+    ports:
+      - "8007:8007"
+    environment:
+      - RAG_URL=http://rag_orchestration:8006
+    depends_on:
+      rag_orchestration:
+        condition: service_healthy
+
+volumes:
+  qdrant_storage:

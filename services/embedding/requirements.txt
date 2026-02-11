@@ -1,0 +1,6 @@
+fastapi>=0.109
+uvicorn[standard]>=0.27
+pydantic>=2.0
+pydantic-settings>=2.0
+sentence-transformers>=2.2
+# shared: installed via Dockerfile (Docker) or pip install -e packages/shared (local)
